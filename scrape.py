@@ -147,13 +147,18 @@ def find_date(soup: BeautifulSoup, text: str, today: dt.date) -> dt.date | None:
         except ValueError:
             pass
     # 3) "12 Feb (2027)" or "Feb 12 (2027)"
-    mon = r"(jan|feb|fév|fev|mar|mrt|apr|avr|may|mei|mai|jun|juin|jul|juil|aug|aoû|aou|sep|oct|okt|nov|dec|déc)[a-zéû]*\.?"
-    for rx, order in ((rf"\b(\d{{1,2}})(?:st|nd|rd|th|er)?\s+{mon}(?:\s+(20\d\d))?", "dm"),
-                      (rf"\b{mon}\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(20\d\d))?", "md")):
+    mon = (r"(jan(?:uary)?|feb(?:ruary)?|fév(?:rier)?|fev|mar(?:ch)?|mrt|maart|apr(?:il)?|avr(?:il)?|may|mei|mai"
+           r"|june?|juin|july?|juil(?:let)?|aug(?:ustus|ust)?|aoû(?:t)?|aou|sept?(?:ember)?|oct(?:ober)?|okt(?:ober)?"
+           r"|nov(?:ember)?|dec(?:ember)?|déc(?:embre)?)\.?(?![a-zé])")
+    day = r"(\d{1,2})(?:st|nd|rd|th|er)?(?![0-9a-z])"
+    for rx, order in ((rf"\b{day}\s+{mon}(?:\s+(20\d\d))?", "dm"),
+                      (rf"\b{mon}\s+{day}(?:[^0-9]{{0,12}}?(20\d\d))?", "md")):
         m = re.search(rx, text, re.I)
         if m:
             day, month = (m[1], m[2]) if order == "dm" else (m[2], m[1])
-            month_n = MONTHS.get(month.lower()[:4]) or MONTHS.get(month.lower()[:3])
+            ml = month.lower()
+            month_n = {"maart": 3, "juin": 6, "juil": 7}.get(ml[:5]) or {"juin": 6, "juil": 7}.get(ml[:4]) \
+                or MONTHS.get(ml[:3])
             if not month_n:
                 continue
             year = m[3]
@@ -178,6 +183,10 @@ def lineup_from_heading(soup: BeautifulSoup) -> list[str]:
                 continue
             if s.parent.name in ("h1", "h2", "h3", "h4", "h5", "h6") or len(t) > 40 or len(t.split()) > 5:
                 break
+            if t.startswith("/") and names:  # "Colin Benders" "/ LIVE" "/ ALL NIGHT LONG"
+                q = t.lstrip("/ ").lower()
+                names[-1] = names[-1][:-1] + f", {q})" if names[-1].endswith(")") else f"{names[-1]} ({q})"
+                continue
             if t not in names:
                 names.append(t)
             if len(names) >= 40:
@@ -210,10 +219,13 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
         soup = BeautifulSoup(fetch(url), "html.parser")
     except RuntimeError as e:
         print(f"  ! {e}", file=sys.stderr)
+        info["dead"] = "404" in str(e)
         return info
     h1 = soup.find("h1")
     title = meta(soup, "og:title") or (h1.get_text(" ", strip=True) if h1 else "") \
         or (soup.title.get_text(strip=True) if soup.title else "")
+    if title.endswith(("…", "...")) and h1 and len(h1.get_text(strip=True)) > len(title) - 3:
+        title = h1.get_text(" ", strip=True)
     if title:
         info["title"] = clean_title(title, club)
     info["lineup"] = meta(soup, "og:description", "description")
@@ -264,7 +276,8 @@ def split_lineup(text: str) -> tuple[list[str], str]:
     parts = [p.strip(" .") for p in re.split(r",|\s+&\s+|\s+/\s+|\n", text) if p.strip(" .")]
     if len(parts) >= 2 and all(len(p) <= 40 and len(p.split()) <= 5 for p in parts):
         return parts, ""
-    return [], text[:200] + ("…" if len(text) > 200 else "")
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    return [], first[:160] + ("…" if len(first) > 160 else "")
 
 
 def add_week(data: dict, events: list[dict], today: dt.date, baseline: bool = False) -> None:
@@ -336,7 +349,7 @@ def main() -> int:
             print(f"{club['name']}: first run, {len(links)} listed (no notification)")
             for u in links:
                 ev = event_details(u, club, today)
-                if ev["at_venue"] and not (ev["date"] and ev["date"] < today.isoformat()):
+                if ev["at_venue"] and ev["date"] and ev["date"] >= today.isoformat():
                     ev.pop("at_venue", None)
                     print(f"  = {ev['title']} ({ev['date']})")
                     baseline_events.append(ev)
@@ -344,7 +357,7 @@ def main() -> int:
             print(f"{club['name']}: {len(links)} listed, {len(fresh)} new")
             for u in fresh:
                 ev = event_details(u, club, today)
-                if not ev["at_venue"]:
+                if not ev["at_venue"] or ev.get("dead"):
                     continue
                 if ev["date"] and ev["date"] < today.isoformat():
                     print(f"  - skipped (in the past): {ev['title']}")
