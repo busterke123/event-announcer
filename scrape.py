@@ -164,6 +164,38 @@ def find_date(soup: BeautifulSoup, text: str, today: dt.date) -> dt.date | None:
     return None
 
 
+def lineup_from_heading(soup: BeautifulSoup) -> list[str]:
+    """Artist names listed after a 'Line up' / 'Lineup' heading (Fuse event pages)."""
+    for label in soup.find_all(string=re.compile(r"^\s*line[\s-]?up\s*:?\s*$", re.I)):
+        names: list[str] = []
+        for s in label.find_all_next(string=True):
+            if s.parent is None or s.parent.name in ("script", "style", "noscript"):
+                continue
+            t = " ".join(s.split())
+            if not t:
+                continue
+            if re.match(r"^room\s*\d+$", t, re.I):
+                continue
+            if s.parent.name in ("h1", "h2", "h3", "h4", "h5", "h6") or len(t) > 40 or len(t.split()) > 5:
+                break
+            if t not in names:
+                names.append(t)
+            if len(names) >= 40:
+                break
+        if names:
+            return names
+    return []
+
+
+def lineup_from_title(title: str) -> list[str]:
+    """'Fuse presents: NYE w/ Len Faki & Steffi' -> ['Len Faki', 'Steffi']."""
+    m = re.search(r"\bw/\s*(.+)$", title, re.I) or re.search(r"\bpresents:?\s*(.+)$", title, re.I)
+    if not m:
+        return []
+    parts = [p.strip(" .") for p in re.split(r",|\s+&\s+|\s+and\s+", m[1]) if p.strip(" .")]
+    return [p for p in parts if len(p) <= 40 and not re.search(r"\bmore\b", p, re.I)]
+
+
 def clean_title(title: str, club: dict) -> str:
     title = re.sub(r"\s+at Garage Klub, Antwerp.*$", "", title, flags=re.I)  # RA titles
     title = re.sub(r"\s*[|–—⟋-]\s*(fuse|c12[^|]*|garage[^|]*|ra|techno ?airlines)\s*$", "", title, flags=re.I)
@@ -185,6 +217,7 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
     if title:
         info["title"] = clean_title(title, club)
     info["lineup"] = meta(soup, "og:description", "description")
+    info["names"] = lineup_from_heading(soup)
     for t in soup(["script", "style", "noscript"]):
         if t.get("type") != "application/ld+json":
             t.decompose()
@@ -243,7 +276,11 @@ def add_week(data: dict, events: list[dict], today: dt.date) -> None:
         while eid in used:
             eid, n = f"{base}-{n}", n + 1
         used.add(eid)
-        lineup, note = split_lineup(ev.get("lineup", ""))
+        lineup, note = (ev["names"], "") if ev.get("names") else split_lineup(ev.get("lineup", ""))
+        if not lineup:
+            lineup = lineup_from_title(ev["title"])
+            if lineup:
+                note = ""
         item = {"id": eid, "club": ev["club_id"], "date": ev["date"], "title": ev["title"],
                 "lineup": lineup, "url": ev["url"]}
         if not item["date"]:  # keep it visible on the page even without a date
@@ -304,7 +341,7 @@ def main() -> int:
                 if ev["date"] and ev["date"] < today.isoformat():
                     print(f"  - skipped (in the past): {ev['title']}")
                     continue
-                print(f"  + {ev['title']} ({ev['date']})")
+                print(f"  + {ev['title']} ({ev['date']}) lineup: {ev.get('names') or ev.get('lineup') or '-'}")
                 ev.pop("at_venue", None)
                 new_events.append(ev)
         seen[cid] = sorted(known | set(links))
@@ -323,11 +360,11 @@ def main() -> int:
 
     url = page_url()
     if new_events:
-        notify(f"New events announced: {url}".strip(), "Party Announcer", click=url or None)
+        notify(f"New events announced: {url}".strip(), "Event Announcer", click=url or None)
     if alerts and os.environ.get("ALERT_ON_FAILURE", "1") != "0":
         notify(f"Could not read {', '.join(alerts)} for {FAILURE_ALERT_AFTER} weeks in a row. "
                "The site may have changed; the scraper needs a look.",
-               "Party Announcer: check needed", tags="warning")
+               "Event Announcer: check needed", tags="warning")
     return 0
 
 

@@ -67,20 +67,6 @@ main.band{padding-top:8px}
  "updated": "2026-12-12",
  "weeks": [
   {
-   "date": "2026-12-12",
-   "title": "Week of 12 December 2026",
-   "events": [
-    {
-     "id": "fuse-2026-12-31-2",
-     "club": "fuse",
-     "date": "2026-12-31",
-     "title": "Fuse presents: NYE w/ Len Faki & Steffi",
-     "lineup": [],
-     "url": "https://www.fuse.be/events/fuse-presents-nye-w-len-faki-steffi"
-    }
-   ]
-  },
-  {
    "date": "2026-12-11",
    "title": "Week of 11 December 2026",
    "events": [
@@ -342,7 +328,7 @@ const fl=document.getElementById('filters');
 function drawFilters(){fl.innerHTML=[['all','All clubs'],...Object.entries(CLUBS).map(([k,c])=>[k,c.name])].map(([k,l])=>`<button data-k="${k}" aria-pressed="${f===k}">${esc(l)}</button>`).join('')}
 function ev(e){const c=CLUBS[e.club]||{name:e.club};
   const lu=e.lineup&&e.lineup.length?`<div class="lu">${e.lineup.map(a=>`<span>${esc(a)}</span>`).join('')}</div>`:`<div class="lu"><em>${esc(e.kind||'Lineup not announced yet')}</em></div>`;
-  return `<article class="ev"><div class="date">${esc(fmt(e.date,{day:'numeric'}))}<small>${esc(fmt(e.date,{weekday:'short',month:'short'}))}${pd(e.date).getFullYear()!==pd(D.updated).getFullYear()?' '+pd(e.date).getFullYear():''}</small><span class="club">${esc(c.name)}</span></div><div><h3>${esc(e.title)}</h3>${lu}<a class="go" href="${esc(e.url)}">Event page and tickets →</a></div></article>`}
+  return `<article class="ev"><div class="date">${esc(fmt(e.date,{day:'numeric'}))}<small>${esc(fmt(e.date,{weekday:'short',month:'short'}))}</small><span class="club">${esc(c.name)}</span></div><div><h3>${esc(e.title)}</h3>${lu}<a class="go" href="${esc(e.url)}">Event page and tickets →</a></div></article>`}
 function draw(){
   const list=ALL.filter(e=>f==='all'||e.club===f);
   const nw=list.filter(e=>newIds.has(e.id)),old=list.filter(e=>!newIds.has(e.id));
