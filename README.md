@@ -1,6 +1,6 @@
 # Party Announcer
 
-Every Wednesday evening, a GitHub Action checks Fuse, C12 (Brussels) and Garage Klub (Antwerp)
+Every Wednesday evening, a GitHub Action checks Fuse and C12 (Brussels)
 for newly announced events. When it finds any, it adds them to a web page and sends one
 ntfy notification: "New events announced: <link>". When there are none, you get nothing.
 

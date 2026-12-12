@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Party Announcer: weekly check of new events at Fuse, C12 (Brussels) and Garage Klub (Antwerp).
+"""Party Announcer: weekly check of new events at Fuse and C12 (Brussels).
 
 - Reads each club's listing page and collects the links to individual event pages.
 - Any event link not seen before counts as a newly announced event.
