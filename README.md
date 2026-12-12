@@ -25,6 +25,7 @@ ntfy notification: "New events announced: <link>". When there are none, you get 
 - **If a site changes its layout**, the scraper can stop finding events. After 3 failed weeks in a row
   for the same club you get a "check needed" notification. To turn that off, add
   `ALERT_ON_FAILURE: "0"` under `env:` in `.github/workflows/weekly.yml`.
+- **The page** uses docs/template.html (same design as the original Claude artifact); its events live in state/data.json.
 - **Lineups** come from each event page's description. Some clubs put the full lineup there,
   some only a short blurb, so the page always links to the event.
 - **Inactive repos**: GitHub pauses scheduled workflows in repos with no activity for 60 days. Each run

@@ -24,7 +24,8 @@ from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parent
 SEEN_FILE = ROOT / "state" / "seen.json"
-HISTORY_FILE = ROOT / "state" / "announced.json"
+DATA_FILE = ROOT / "state" / "data.json"  # same format as the original Claude artifact
+TEMPLATE_FILE = ROOT / "docs" / "template.html"
 HEALTH_FILE = ROOT / "state" / "health.json"
 PAGE_FILE = ROOT / "docs" / "index.html"
 
@@ -171,7 +172,7 @@ def clean_title(title: str, club: dict) -> str:
 
 def event_details(url: str, club: dict, today: dt.date) -> dict:
     slug_title = url.rsplit("/", 1)[-1].replace("-", " ").title()
-    info = {"club": club["name"], "city": club["city"], "url": url,
+    info = {"club": club["name"], "club_id": club["id"], "city": club["city"], "url": url,
             "title": slug_title, "date": None, "lineup": "", "at_venue": True}
     try:
         soup = BeautifulSoup(fetch(url), "html.parser")
@@ -222,55 +223,44 @@ def page_url() -> str:
     return ""
 
 
-def render_page(history: list[dict], health: dict) -> str:
-    esc = html.escape
-    weeks = []
-    for week in history:
-        cards = []
-        for e in week["events"]:
-            when = ""
-            if e.get("date"):
-                when = dt.date.fromisoformat(e["date"]).strftime("%a %d %b %Y")
-            cards.append(f"""
-      <a class="card" href="{esc(e['url'])}">
-        <div class="meta">{esc(e['club'])} · {esc(e['city'])}{(' · ' + esc(when)) if when else ''}</div>
-        <div class="title">{esc(e['title'])}</div>
-        {f'<div class="lineup">{esc(e["lineup"])}</div>' if e.get('lineup') else ''}
-      </a>""")
-        weeks.append(f"""
-    <section>
-      <h2>Announced in the week of {esc(week['week'])}</h2>{''.join(cards)}
-    </section>""")
-    body = "".join(weeks) or "<p class='empty'>No new events announced yet. You'll get a notification when there are.</p>"
-    checked = esc(health.get("last_run", "")[:16].replace("T", " "))
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Party Announcer</title>
-<style>
-  :root {{ color-scheme: dark; }}
-  body {{ margin: 0; font: 16px/1.45 system-ui, -apple-system, sans-serif; background: #0e0e12; color: #eee; }}
-  main {{ max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }}
-  h1 {{ font-size: 26px; margin: 0 0 4px; }}
-  .sub {{ color: #999; font-size: 14px; margin-bottom: 24px; }}
-  h2 {{ font-size: 15px; text-transform: uppercase; letter-spacing: .05em; color: #c9a7ff; margin: 28px 0 10px; }}
-  .card {{ display: block; text-decoration: none; color: inherit; background: #1a1a22; border-radius: 12px;
-          padding: 14px 16px; margin-bottom: 10px; border: 1px solid #2a2a35; }}
-  .card:active, .card:hover {{ border-color: #c9a7ff; }}
-  .meta {{ font-size: 13px; color: #aaa; }}
-  .title {{ font-weight: 650; margin: 2px 0 4px; }}
-  .lineup {{ font-size: 14px; color: #ccc; }}
-  .empty {{ color: #999; }}
-</style>
-</head>
-<body><main>
-  <h1>Party Announcer</h1>
-  <div class="sub">New events at Fuse and C12 · last checked {checked} UTC</div>{body}
-</main></body>
-</html>
-"""
+def split_lineup(text: str) -> tuple[list[str], str]:
+    """Turn a page description into a lineup list when it looks like one; otherwise return it as a note."""
+    text = re.sub(r"^\s*line-?up\s*:\s*", "", text or "", flags=re.I).strip()
+    if not text:
+        return [], ""
+    parts = [p.strip(" .") for p in re.split(r",|\s+&\s+|\s+/\s+|\n", text) if p.strip(" .")]
+    if len(parts) >= 2 and all(len(p) <= 40 and len(p.split()) <= 5 for p in parts):
+        return parts, ""
+    return [], text[:200] + ("…" if len(text) > 200 else "")
+
+
+def add_week(data: dict, events: list[dict], today: dt.date) -> None:
+    used = {e["id"] for w in data["weeks"] for e in w["events"]}
+    out = []
+    for ev in events:
+        base = f"{ev['club_id']}-{ev['date'] or today.isoformat()}"
+        eid, n = base, 2
+        while eid in used:
+            eid, n = f"{base}-{n}", n + 1
+        used.add(eid)
+        lineup, note = split_lineup(ev.get("lineup", ""))
+        item = {"id": eid, "club": ev["club_id"], "date": ev["date"], "title": ev["title"],
+                "lineup": lineup, "url": ev["url"]}
+        if not item["date"]:  # keep it visible on the page even without a date
+            item["date"] = today.isoformat()
+            note = (note + " " if note else "") + "Date not found; check the event page."
+        if note:
+            item["kind"] = note
+        out.append(item)
+    data["weeks"].insert(0, {"date": today.isoformat(),
+                             "title": f"Week of {today.day} {today.strftime('%B %Y')}",
+                             "events": out})
+
+
+def render_page(data: dict) -> str:
+    template = TEMPLATE_FILE.read_text(encoding="utf-8")
+    blob = json.dumps(data, ensure_ascii=False, indent=1).replace("</", "<\\/")
+    return template.replace("__DATA__", blob)
 
 
 # ---------------------------------------------------------------- main
@@ -278,7 +268,7 @@ def main() -> int:
     today = dt.date.today()
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     seen: dict = load(SEEN_FILE, {})
-    history: list = load(HISTORY_FILE, [])
+    data: dict = load(DATA_FILE, {"updated": "", "weeks": []})
     health: dict = load(HEALTH_FILE, {})
     health.setdefault("clubs", {})
     new_events: list[dict] = []
@@ -321,14 +311,15 @@ def main() -> int:
 
     if new_events:
         new_events.sort(key=lambda e: (e["date"] or "9999", e["club"]))
-        history.insert(0, {"week": today.isoformat(), "events": new_events})
+        add_week(data, new_events, today)
+    data["updated"] = today.isoformat()
 
     health["last_run"] = now  # also keeps the scheduled workflow alive (one commit per run)
     save(SEEN_FILE, seen)
-    save(HISTORY_FILE, history)
+    save(DATA_FILE, data)
     save(HEALTH_FILE, health)
     PAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PAGE_FILE.write_text(render_page(history, health), encoding="utf-8")
+    PAGE_FILE.write_text(render_page(data), encoding="utf-8")
 
     url = page_url()
     if new_events:

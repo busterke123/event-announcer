@@ -3,25 +3,342 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Party Announcer</title>
+<title>Event Calendar</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, sans-serif; background: #0e0e12; color: #eee; }
-  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 26px; margin: 0 0 4px; }
-  .sub { color: #999; font-size: 14px; margin-bottom: 24px; }
-  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .05em; color: #c9a7ff; margin: 28px 0 10px; }
-  .card { display: block; text-decoration: none; color: inherit; background: #1a1a22; border-radius: 12px;
-          padding: 14px 16px; margin-bottom: 10px; border: 1px solid #2a2a35; }
-  .card:active, .card:hover { border-color: #c9a7ff; }
-  .meta { font-size: 13px; color: #aaa; }
-  .title { font-weight: 650; margin: 2px 0 4px; }
-  .lineup { font-size: 14px; color: #ccc; }
-  .empty { color: #999; }
+/* Same design as the Claude "Event Calendar" artifact: black-and-white club timetable.
+   This file is the template; scrape.py fills the data block and writes index.html. */
+:root{color-scheme:light dark;--bg:light-dark(#efefed,#0b0b0b);--ink:light-dark(#0b0b0b,#e6e6e3);--mute:light-dark(#6b6b68,#858582);--line:light-dark(#cfcfcb,#232323);--card:transparent;--acc:var(--ink)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1040px;margin:0 auto}
+a{color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header.band{padding-bottom:20px}
+h1{font:800 clamp(40px,7vw,64px)/1 Archivo,sans-serif;font-stretch:62%;margin:0;letter-spacing:-.01em;text-transform:uppercase;text-wrap:balance}
+h1 span{color:var(--mute)}
+.sub{color:var(--mute);margin:10px 0 0;max-width:62ch}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.filters button{font:500 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:0;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+.filters button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.filters button:focus-visible{outline:2px solid var(--mute);outline-offset:2px}
+.refresh{margin-left:auto;align-self:center;display:flex;align-items:center;gap:12px}
+main.band{padding-top:8px}
+.week{margin-bottom:44px}
+.wk{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;border-bottom:2px solid var(--ink);padding-bottom:8px;margin-bottom:4px}
+.wk h2{font:800 26px/1.1 Archivo,sans-serif;font-stretch:62%;text-transform:uppercase;margin:0}
+.wk p{margin:0;color:var(--mute);font-size:14px}
+.ev{display:grid;grid-template-columns:96px minmax(0,1fr);gap:4px 20px;padding:18px 0;border-bottom:1px solid var(--line)}
+.date{font:800 46px/0.95 Archivo,sans-serif;font-stretch:62%;text-align:right;white-space:nowrap}
+.date small{display:block;font:600 13px/1.4 Inter,sans-serif;color:var(--mute);text-transform:none;margin-top:4px}
+.date .club{display:block;font:600 13px/1.3 Inter,sans-serif;color:var(--ink);margin-top:6px;white-space:normal;letter-spacing:0}
+.ev h3{margin:2px 0 8px;font-size:19px;line-height:1.3;font-weight:600}
+.lu{display:flex;flex-wrap:wrap;gap:2px 0;font-size:15px}
+.lu span{white-space:nowrap}
+.lu span:not(:last-child)::after{content:"/";color:var(--mute);margin:0 8px}
+.lu em{color:var(--mute);font-size:14px}
+.ev a.go{display:inline-block;margin-top:10px;font-size:14px;font-weight:500;color:var(--mute);text-decoration:underline;text-underline-offset:3px;min-height:24px}
+.ev a.go:hover{color:var(--ink)}
+.empty{color:var(--mute);padding:20px 0}
+.note{font-size:13px;color:var(--mute);margin-top:6px}
+@media(max-width:600px){.ev{grid-template-columns:64px minmax(0,1fr);gap:4px 14px}.date{font-size:32px}}
 </style>
 </head>
-<body><main>
-  <h1>Party Announcer</h1>
-  <div class="sub">New events at Fuse, C12 and Garage Klub · last checked 2026-12-12 09:12 UTC</div><p class='empty'>No new events announced yet. You'll get a notification when there are.</p>
-</main></body>
+<body>
+<header class="band"><div class="wrap">
+  <h1>Event <span>Calendar</span></h1>
+  <p class="sub">Lists announced events at a selection of clubs.</p>
+  <div class="filters" id="filters" role="group" aria-label="Filter by club"></div>
+</div></header>
+
+<main class="band"><div class="wrap">
+<section class="week"><div class="wk"><h2>New</h2><div class="refresh"><p id="lastsearch"></p></div></div><div id="newlist"></div></section>
+<div id="weeks"></div>
+</div></main>
+
+<footer class="band" style="padding-top:0"><div class="wrap note">Sources: each club's own website (fuse.be, c12space.com). Garage Klub is paused for now; its earlier events came from garageklub.be and Resident Advisor. Lineups can change after an event is announced; check the event page before buying.</div></footer>
+
+<!-- DATA: filled in by scrape.py from state/data.json. Each run with new events prepends a week. -->
+<script type="application/json" id="data">
+{
+ "updated": "2026-12-12",
+ "weeks": [
+  {
+   "date": "2026-12-11",
+   "title": "Week of 11 December 2026",
+   "events": [
+    {
+     "id": "garage-2027-02-26",
+     "club": "garage",
+     "date": "2027-02-26",
+     "title": "Unreal in Belgium",
+     "lineup": [
+      "Johannes Schuster",
+      "KUKO",
+      "PRADA2000",
+      "BILLY"
+     ],
+     "url": "https://ra.co/events/2601494"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-09",
+   "title": "Week of 9 December 2026",
+   "baseline": true,
+   "events": [
+    {
+     "id": "fuse-2026-12-11",
+     "club": "fuse",
+     "date": "2026-12-11",
+     "title": "Fuse presents: PRADA2000, Alba Franch & Antonym",
+     "lineup": [
+      "PRADA2000",
+      "Alba Franch",
+      "Dr. G",
+      "ATARAXY",
+      "Motion",
+      "Antonym",
+      "Holiness",
+      "HYSOPE"
+     ],
+     "url": "https://www.fuse.be/events/fuse-presents-prada2000-alba-franch-antonym"
+    },
+    {
+     "id": "c12-2026-12-11",
+     "club": "c12",
+     "date": "2026-12-11",
+     "title": "C12 Nite w/ Ogazón & Freddy K, Clara D, Luna Temmerman",
+     "lineup": [
+      "Ogazón & Freddy K",
+      "Clara D",
+      "Luna Temmerman"
+     ],
+     "url": "https://c12space.com/event/c12-nite-w-ogazon-freddy-k-clara-d-luna-temmerman/"
+    },
+    {
+     "id": "fuse-2026-12-12",
+     "club": "fuse",
+     "date": "2026-12-12",
+     "title": "Fuse presents: Tommy Four Seven, Kr!z & DHÆÜR",
+     "lineup": [
+      "Tommy Four Seven",
+      "Kr!z",
+      "DHÆÜR",
+      "Initial Code"
+     ],
+     "url": "https://www.fuse.be/events/fuse-presents-tommy-four-seven-kr-z-dhæür"
+    },
+    {
+     "id": "garage-2026-12-12",
+     "club": "garage",
+     "date": "2026-12-12",
+     "title": "Interplanetary Criminal at Garage",
+     "lineup": [
+      "Interplanetary Criminal",
+      "Main Phase",
+      "Saidah",
+      "Dc Noises",
+      "Lauravioli"
+     ],
+     "url": "https://garageklub.be/line-up/interplanetary-criminal-at-garage/"
+    },
+    {
+     "id": "fuse-2026-12-18",
+     "club": "fuse",
+     "date": "2026-12-18",
+     "title": "Fuse presents: Weval (DJ set) & Ross From Friends",
+     "lineup": [
+      "Weval (DJ set)",
+      "Ross From Friends",
+      "séa",
+      "Bona Léa"
+     ],
+     "url": "https://www.fuse.be/events/fuse-presents-weval-dj-set-ross-from-friends"
+    },
+    {
+     "id": "fuse-2026-12-19",
+     "club": "fuse",
+     "date": "2026-12-19",
+     "title": "Fuse presents: Blawan (DJ set), Speedy J & Vladimir Ivkovic",
+     "lineup": [
+      "Blawan (DJ set)",
+      "Speedy J",
+      "Phara",
+      "Ako",
+      "Motion",
+      "Vladimir Ivkovic",
+      "Upsammy",
+      "Mankiyan"
+     ],
+     "url": "https://www.fuse.be/events/fuse-presents-blawan-speedy-j-vladimir-ivkovic"
+    },
+    {
+     "id": "c12-2026-12-19",
+     "club": "c12",
+     "date": "2026-12-19",
+     "title": "C12 x Stanislawa",
+     "lineup": [
+      "Stanislawa",
+      "Maruwa",
+      "Miguel de Bois",
+      "Henry Keller"
+     ],
+     "url": "https://c12space.com/event/c12-x-stanislawa-w-maruwa-miguel-de-bois-henry-keller/"
+    },
+    {
+     "id": "garage-2026-12-19",
+     "club": "garage",
+     "date": "2026-12-19",
+     "title": "Adam Beyer & Kevin de Vries at Garage",
+     "lineup": [
+      "Adam Beyer",
+      "Kevin de Vries",
+      "Joyhauser",
+      "Laura Hoogland",
+      "Notoir"
+     ],
+     "url": "https://garageklub.be/line-up/adam-beyer-kevin-de-vries-at-garage/"
+    },
+    {
+     "id": "c12-2026-12-20",
+     "club": "c12",
+     "date": "2026-12-20",
+     "title": "C12 Sunday Christmas Market (vide dressing)",
+     "lineup": [],
+     "kind": "Daytime market, no DJ lineup",
+     "url": "https://c12space.com/event/c12-sunday-christmas-market-vide-dressing/"
+    },
+    {
+     "id": "fuse-2026-12-26",
+     "club": "fuse",
+     "date": "2026-12-26",
+     "title": "Fuse presents: Imprint night",
+     "lineup": [
+      "Deniro",
+      "Markus Suckut",
+      "Border One",
+      "Downside"
+     ],
+     "url": "https://www.fuse.be/events/fuse-presents-imprint-night-w-deniro-markus-suckut-border-one-downside"
+    },
+    {
+     "id": "fuse-2026-12-31",
+     "club": "fuse",
+     "date": "2026-12-31",
+     "title": "Fuse presents: NYE w/ Len Faki & Steffi",
+     "lineup": [
+      "Len Faki",
+      "Steffi",
+      "Altinbas",
+      "Marie-Julie",
+      "Motion",
+      "DC Salas",
+      "Innershades"
+     ],
+     "url": "https://www.fuse.be/events/fuse-presents-nye-w-len-faki-steffi"
+    },
+    {
+     "id": "c12-2026-12-31",
+     "club": "c12",
+     "date": "2026-12-31",
+     "title": "C12 NYE Marathon 24H",
+     "lineup": [
+      "Kittin",
+      "MARRØN",
+      "KŌMA",
+      "Clara D & Initial Code",
+      "MAEMM",
+      "NVST",
+      "Aroh DJ",
+      "Azo & Disjoli",
+      "JEKKAMAÏ",
+      "Max. & Phemia",
+      "O'SIMMIE & LOV",
+      "Shoplifter",
+      "Sonhan",
+      "Stanislawa",
+      "STDJ"
+     ],
+     "url": "https://c12space.com/event/c12-nye-marathon-24h-w-kittin-marron-koma-clara-d-initial-code-maemm-nvst-and-more/"
+    },
+    {
+     "id": "garage-2026-12-31",
+     "club": "garage",
+     "date": "2026-12-31",
+     "title": "Verknipt NYE Antwerp",
+     "lineup": [
+      "Ben Techy",
+      "BØĘRY",
+      "Charlotte Preckler",
+      "Kruelty",
+      "Myu:sa",
+      "Raxeller",
+      "Santøs",
+      "SLVL"
+     ],
+     "url": "https://garageklub.be/line-up/verknipt-nye/"
+    },
+    {
+     "id": "garage-2027-02-12",
+     "club": "garage",
+     "date": "2027-02-12",
+     "title": "Winson, Klofama & Clara Cuvé at Garage",
+     "lineup": [
+      "Winson",
+      "Klofama",
+      "Clara Cuvé"
+     ],
+     "url": "https://garageklub.be/line-up/winson-klofama-clara-cuve-at-garage/"
+    },
+    {
+     "id": "garage-2027-02-20",
+     "club": "garage",
+     "date": "2027-02-20",
+     "title": "Notion & MPH at Garage",
+     "lineup": [
+      "Notion",
+      "MPH"
+     ],
+     "url": "https://garageklub.be/line-up/notion-mph-at-garage/"
+    }
+   ]
+  }
+ ]
+}
+</script>
+<script>
+{
+const CLUBS={c12:{name:'C12',city:'Brussels'},fuse:{name:'Fuse',city:'Brussels'},garage:{name:'Garage Klub',city:'Antwerp'}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const D=JSON.parse(document.getElementById('data').textContent);
+const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const fmt=(s,o)=>pd(s).toLocaleDateString('en-GB',o);
+let f='all';try{f=localStorage.getItem('pa-filter')||'all'}catch(e){}
+if(f!=='all'&&!CLUBS[f])f='all';
+const t=new Date(),today=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
+const latest=D.weeks[0];
+const recent=latest&&!latest.baseline?[latest]:[];
+const newIds=new Set(recent.flatMap(w=>w.events.map(e=>e.id)));
+const ALL=D.weeks.flatMap(w=>w.events).filter(e=>e.date&&e.date>=today).sort((a,b)=>a.date.localeCompare(b.date));
+const fl=document.getElementById('filters');
+function drawFilters(){fl.innerHTML=[['all','All clubs'],...Object.entries(CLUBS).map(([k,c])=>[k,c.name])].map(([k,l])=>`<button data-k="${k}" aria-pressed="${f===k}">${esc(l)}</button>`).join('')}
+function ev(e){const c=CLUBS[e.club]||{name:e.club};
+  const lu=e.lineup&&e.lineup.length?`<div class="lu">${e.lineup.map(a=>`<span>${esc(a)}</span>`).join('')}</div>`:`<div class="lu"><em>${esc(e.kind||'Lineup not announced yet')}</em></div>`;
+  return `<article class="ev"><div class="date">${esc(fmt(e.date,{day:'numeric'}))}<small>${esc(fmt(e.date,{weekday:'short',month:'short'}))}${pd(e.date).getFullYear()!==pd(D.updated).getFullYear()?' '+pd(e.date).getFullYear():''}</small><span class="club">${esc(c.name)}</span></div><div><h3>${esc(e.title)}</h3>${lu}<a class="go" href="${esc(e.url)}">Event page and tickets →</a></div></article>`}
+function draw(){
+  const list=ALL.filter(e=>f==='all'||e.club===f);
+  const nw=list.filter(e=>newIds.has(e.id)),old=list.filter(e=>!newIds.has(e.id));
+  const at=f!=='all'?' at '+esc(CLUBS[f].name):'';
+  document.getElementById('lastsearch').textContent=D.updated?'Last check: '+fmt(D.updated,{day:'numeric',month:'short'}):'';
+  document.getElementById('newlist').innerHTML=nw.length?nw.map(ev).join(''):`<p class="empty">Nothing new announced${at} since the last search.</p>`;
+  document.getElementById('weeks').innerHTML=`<section class="week"><div class="wk"><h2>Already announced</h2></div>${old.length?old.map(ev).join(''):`<p class="empty">No other upcoming events${at}.</p>`}</section>`}
+fl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;f=b.dataset.k;try{localStorage.setItem('pa-filter',f)}catch(x){}drawFilters();draw()});
+drawFilters();draw();
+}
+</script>
+</body>
 </html>
