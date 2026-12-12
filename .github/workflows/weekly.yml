@@ -15,7 +15,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Plain git clone instead of actions/checkout: this repo uses SHA-256 commit ids,
+      # which actions/checkout cannot fetch.
+      - name: Check out
+        run: git clone --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
 
       - uses: actions/setup-python@v5
         with:
