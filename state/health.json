@@ -9,10 +9,6 @@
       "failures": 0,
       "last_ok": "2026-12-12T09:12:00+00:00",
       "last_count": 5
-    },
-    "garage": {
-      "failures": 3,
-      "last_error": "could not fetch https://www.technoairlines.com/club/garage-klub-antwerp/: 429 Client Error: Too Many Requests for url: https://www.technoairlines.com/club/garage-klub-antwerp/"
     }
   },
   "last_run": "2026-12-12T09:12:00+00:00"

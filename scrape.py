@@ -28,6 +28,8 @@ HISTORY_FILE = ROOT / "state" / "announced.json"
 HEALTH_FILE = ROOT / "state" / "health.json"
 PAGE_FILE = ROOT / "docs" / "index.html"
 
+# Garage Klub (Antwerp) is parked: garageklub.be, Resident Advisor and technoairlines.com
+# all refuse requests from GitHub's servers. See git history for the attempts.
 CLUBS = [
     {
         "id": "fuse", "name": "Fuse", "city": "Brussels",
@@ -38,13 +40,6 @@ CLUBS = [
         "id": "c12", "name": "C12", "city": "Brussels",
         "list": "https://c12space.com/",
         "pattern": r"^https://(www\.)?c12space\.com/event/[^/?#]+$",
-    },
-    {
-        # garageklub.be and Resident Advisor refuse automated requests, so Garage comes from
-        # Techno Airlines. Its event URLs end in -garage-klub-YYYY-MM-DD, which also filters out other venues.
-        "id": "garage", "name": "Garage Klub", "city": "Antwerp",
-        "list": "https://www.technoairlines.com/club/garage-klub-antwerp/",
-        "pattern": r"^https://(www\.)?technoairlines\.com/event/[^/?#]+-garage-klub-\d{4}-\d{2}-\d{2}$",
     },
 ]
 
@@ -272,7 +267,7 @@ def render_page(history: list[dict], health: dict) -> str:
 </head>
 <body><main>
   <h1>Party Announcer</h1>
-  <div class="sub">New events at Fuse, C12 and Garage Klub · last checked {checked} UTC</div>{body}
+  <div class="sub">New events at Fuse and C12 · last checked {checked} UTC</div>{body}
 </main></body>
 </html>
 """
