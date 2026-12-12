@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 
-concurrency: party-announcer
+concurrency: event-announcer
 
 jobs:
   check:
