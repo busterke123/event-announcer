@@ -40,12 +40,11 @@ CLUBS = [
         "pattern": r"^https://(www\.)?c12space\.com/event/[^/?#]+$",
     },
     {
-        # garageklub.be refuses automated requests, so Garage comes from Resident Advisor.
-        # The RA club page also shows other Antwerp venues' events: keep only those at Garage's address.
+        # garageklub.be and Resident Advisor refuse automated requests, so Garage comes from
+        # Techno Airlines. Its event URLs end in -garage-klub-YYYY-MM-DD, which also filters out other venues.
         "id": "garage", "name": "Garage Klub", "city": "Antwerp",
-        "list": "https://ra.co/clubs/236311",
-        "pattern": r"^https://(www\.)?ra\.co/events/\d+$",
-        "must_contain": "Noorderlaan 72",
+        "list": "https://www.technoairlines.com/club/garage-klub-antwerp/",
+        "pattern": r"^https://(www\.)?technoairlines\.com/event/[^/?#]+-garage-klub-\d{4}-\d{2}-\d{2}$",
     },
 ]
 
@@ -171,7 +170,7 @@ def find_date(soup: BeautifulSoup, text: str, today: dt.date) -> dt.date | None:
 
 def clean_title(title: str, club: dict) -> str:
     title = re.sub(r"\s+at Garage Klub, Antwerp.*$", "", title, flags=re.I)  # RA titles
-    title = re.sub(r"\s*[|–—⟋-]\s*(fuse|c12[^|]*|garage[^|]*|ra)\s*$", "", title, flags=re.I)
+    title = re.sub(r"\s*[|–—⟋-]\s*(fuse|c12[^|]*|garage[^|]*|ra|techno ?airlines)\s*$", "", title, flags=re.I)
     return title.strip()
 
 
@@ -196,6 +195,10 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
     text = soup.get_text(" ", strip=True)
     if club.get("must_contain") and club["must_contain"].lower() not in text.lower():
         info["at_venue"] = False
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})$", url)  # date in the URL (Techno Airlines)
+    if m:
+        info["date"] = f"{m[1]}-{m[2]}-{m[3]}"
+        return info
     d = find_date(soup, (info["title"] + " " + text)[:20000], today)
     info["date"] = d.isoformat() if d else None
     return info
