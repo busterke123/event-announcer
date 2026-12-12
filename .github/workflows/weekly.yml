@@ -1,0 +1,38 @@
+name: Weekly club check
+
+on:
+  schedule:
+    # Wednesdays 18:00 UTC = 19:00 Brussels in winter, 20:00 in summer
+    - cron: "0 18 * * 3"
+  workflow_dispatch: {}   # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: write
+
+concurrency: party-announcer
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check clubs for new events
+        run: python scrape.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+
+      - name: Save state and page
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state docs
+          git commit -m "Weekly check $(date -u +%F)" || echo "Nothing to commit"
+          git push

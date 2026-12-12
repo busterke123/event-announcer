@@ -1,1 +1,33 @@
-# event-announcer
+# Party Announcer
+
+Every Wednesday evening, a GitHub Action checks Fuse, C12 (Brussels) and Garage Klub (Antwerp)
+for newly announced events. When it finds any, it adds them to a web page and sends one
+ntfy notification: "New events announced: <link>". When there are none, you get nothing.
+
+## Setup (about 10 minutes, easiest on a computer)
+
+1. **ntfy**: install the ntfy app and subscribe to a topic with a long, hard-to-guess name,
+   e.g. `party-announcer-k7q2m9x4`. Anyone who knows the name can read it, so treat it like a password.
+2. **GitHub repo**: create a new **public** repository (GitHub Pages is free only for public repos)
+   and upload every file from this folder, including the hidden `.github` folder.
+3. **Secret**: in the repo go to Settings → Secrets and variables → Actions → New repository secret.
+   Name `NTFY_TOPIC`, value is your topic name.
+4. **Page**: Settings → Pages → Build and deployment → Source "Deploy from a branch",
+   branch `main`, folder `/docs`. Your page will be at `https://<your-username>.github.io/<repo-name>/`.
+5. **First run**: Actions tab → "Weekly club check" → Run workflow. The first run only records the
+   events already listed (no notification). From then on it runs every Wednesday at 19:00 Brussels time
+   (20:00 in summer).
+
+## Good to know
+
+- **Test the notification**: delete one line from `state/seen.json` and run the workflow by hand.
+  That event will come back as "new".
+- **If a site changes its layout**, the scraper can stop finding events. After 3 failed weeks in a row
+  for the same club you get a "check needed" notification. To turn that off, add
+  `ALERT_ON_FAILURE: "0"` under `env:` in `.github/workflows/weekly.yml`.
+- **Lineups** come from each event page's description. Some clubs put the full lineup there,
+  some only a short blurb, so the page always links to the event.
+- **Inactive repos**: GitHub pauses scheduled workflows in repos with no activity for 60 days. Each run
+  commits a small state update, which keeps it active.
+- **Adding a club**: add an entry to `CLUBS` in `scrape.py` with its listing URL and a regex for its
+  event-page links.
