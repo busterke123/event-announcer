@@ -40,9 +40,12 @@ CLUBS = [
         "pattern": r"^https://(www\.)?c12space\.com/event/[^/?#]+$",
     },
     {
+        # garageklub.be refuses automated requests, so Garage comes from Resident Advisor.
+        # The RA club page also shows other Antwerp venues' events: keep only those at Garage's address.
         "id": "garage", "name": "Garage Klub", "city": "Antwerp",
-        "list": "https://garageklub.be/event-list/",
-        "pattern": r"^https://(www\.)?garageklub\.be/line-up/[^/?#]+$",
+        "list": "https://ra.co/clubs/236311",
+        "pattern": r"^https://(www\.)?ra\.co/events/\d+$",
+        "must_contain": "Noorderlaan 72",
     },
 ]
 
@@ -167,14 +170,15 @@ def find_date(soup: BeautifulSoup, text: str, today: dt.date) -> dt.date | None:
 
 
 def clean_title(title: str, club: dict) -> str:
-    title = re.sub(r"\s*[|–—-]\s*(fuse|c12[^|]*|garage[^|]*)\s*$", "", title, flags=re.I)
+    title = re.sub(r"\s+at Garage Klub, Antwerp.*$", "", title, flags=re.I)  # RA titles
+    title = re.sub(r"\s*[|–—⟋-]\s*(fuse|c12[^|]*|garage[^|]*|ra)\s*$", "", title, flags=re.I)
     return title.strip()
 
 
 def event_details(url: str, club: dict, today: dt.date) -> dict:
     slug_title = url.rsplit("/", 1)[-1].replace("-", " ").title()
     info = {"club": club["name"], "city": club["city"], "url": url,
-            "title": slug_title, "date": None, "lineup": ""}
+            "title": slug_title, "date": None, "lineup": "", "at_venue": True}
     try:
         soup = BeautifulSoup(fetch(url), "html.parser")
     except RuntimeError as e:
@@ -190,6 +194,8 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
         if t.get("type") != "application/ld+json":
             t.decompose()
     text = soup.get_text(" ", strip=True)
+    if club.get("must_contain") and club["must_contain"].lower() not in text.lower():
+        info["at_venue"] = False
     d = find_date(soup, (info["title"] + " " + text)[:20000], today)
     info["date"] = d.isoformat() if d else None
     return info
@@ -305,10 +311,13 @@ def main() -> int:
             print(f"{club['name']}: {len(links)} listed, {len(fresh)} new")
             for u in fresh:
                 ev = event_details(u, club, today)
+                if not ev["at_venue"]:
+                    continue
                 if ev["date"] and ev["date"] < today.isoformat():
                     print(f"  - skipped (in the past): {ev['title']}")
                     continue
                 print(f"  + {ev['title']} ({ev['date']})")
+                ev.pop("at_venue", None)
                 new_events.append(ev)
         seen[cid] = sorted(known | set(links))
 
