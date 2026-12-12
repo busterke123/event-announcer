@@ -267,7 +267,7 @@ def split_lineup(text: str) -> tuple[list[str], str]:
     return [], text[:200] + ("…" if len(text) > 200 else "")
 
 
-def add_week(data: dict, events: list[dict], today: dt.date) -> None:
+def add_week(data: dict, events: list[dict], today: dt.date, baseline: bool = False) -> None:
     used = {e["id"] for w in data["weeks"] for e in w["events"]}
     out = []
     for ev in events:
@@ -289,9 +289,10 @@ def add_week(data: dict, events: list[dict], today: dt.date) -> None:
         if note:
             item["kind"] = note
         out.append(item)
-    data["weeks"].insert(0, {"date": today.isoformat(),
-                             "title": f"Week of {today.day} {today.strftime('%B %Y')}",
-                             "events": out})
+    week = {"date": today.isoformat(), "title": f"Week of {today.day} {today.strftime('%B %Y')}", "events": out}
+    if baseline:
+        week["baseline"] = True  # shown under "Already announced", not "New"
+    data["weeks"].insert(0, week)
 
 
 def render_page(data: dict) -> str:
@@ -309,6 +310,7 @@ def main() -> int:
     health: dict = load(HEALTH_FILE, {})
     health.setdefault("clubs", {})
     new_events: list[dict] = []
+    baseline_events: list[dict] = []
     alerts: list[str] = []
 
     for club in CLUBS:
@@ -331,7 +333,13 @@ def main() -> int:
         known = set(seen.get(cid, []))
         fresh = [u for u in links if u not in known]
         if cid not in seen:
-            print(f"{club['name']}: baseline, {len(links)} events stored")
+            print(f"{club['name']}: first run, {len(links)} listed (no notification)")
+            for u in links:
+                ev = event_details(u, club, today)
+                if ev["at_venue"] and not (ev["date"] and ev["date"] < today.isoformat()):
+                    ev.pop("at_venue", None)
+                    print(f"  = {ev['title']} ({ev['date']})")
+                    baseline_events.append(ev)
         else:
             print(f"{club['name']}: {len(links)} listed, {len(fresh)} new")
             for u in fresh:
@@ -346,6 +354,9 @@ def main() -> int:
                 new_events.append(ev)
         seen[cid] = sorted(known | set(links))
 
+    if baseline_events:
+        baseline_events.sort(key=lambda e: (e["date"] or "9999", e["club"]))
+        add_week(data, baseline_events, today, baseline=True)
     if new_events:
         new_events.sort(key=lambda e: (e["date"] or "9999", e["club"]))
         add_week(data, new_events, today)
