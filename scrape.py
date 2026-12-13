@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Event Calendar: weekly check of new events at Fuse and C12 (Brussels).
+"""Event Calendar: weekly check of new events at Fuse and C12 (Brussels) and Garage Klub (Antwerp).
 
 - Reads each club's listing page and collects the links to individual event pages.
+- Garage Klub blocks GitHub's servers, so its events come from technoairlines.com and
+  Resident Advisor's data feed instead, merged by date (neither source is complete on its own).
 - Any event link not seen before counts as a newly announced event.
 - New events are added to docs/index.html (served by GitHub Pages) and one ntfy
   notification is sent. No new events -> no notification.
@@ -29,8 +31,6 @@ TEMPLATE_FILE = ROOT / "docs" / "template.html"
 HEALTH_FILE = ROOT / "state" / "health.json"
 PAGE_FILE = ROOT / "docs" / "index.html"
 
-# Garage Klub (Antwerp) is parked: garageklub.be, Resident Advisor and technoairlines.com
-# all refuse requests from GitHub's servers. See git history for the attempts.
 CLUBS = [
     {
         "id": "fuse", "name": "Fuse", "city": "Brussels",
@@ -42,7 +42,15 @@ CLUBS = [
         "list": "https://c12space.com/",
         "pattern": r"^https://(www\.)?c12space\.com/event/[^/?#]+$",
     },
+    {
+        # garageklub.be refuses GitHub's servers; see garage_events() for the sources used.
+        "id": "garage", "name": "Garage", "city": "Antwerp", "custom": True,
+    },
 ]
+GARAGE_TA_CLUB = "https://www.technoairlines.com/club/garage-klub-antwerp/"
+GARAGE_TA_EVENT = re.compile(r"^https://(www\.)?technoairlines\.com/event/[^/?#]+-garage-klub-(\d{4}-\d{2}-\d{2})$")
+GARAGE_RA_VENUE = "236311"
+RA_GRAPHQL = "https://ra.co/graphql"
 
 FAILURE_ALERT_AFTER = 3  # consecutive failed weeks before a "scraper broken" alert
 HEADERS = {
@@ -74,6 +82,9 @@ def fetch(url: str) -> str:
     for attempt in range(3):
         try:
             r = requests.get(url, headers=HEADERS, timeout=30)
+            if r.status_code == 429 and attempt < 2:  # rate limited: wait and try again
+                time.sleep(30 * (attempt + 1))
+                continue
             r.raise_for_status()
             r.encoding = r.encoding if r.encoding and r.encoding.lower() != "iso-8859-1" else "utf-8"
             return r.text
@@ -245,6 +256,86 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
     return info
 
 
+# ---------------------------------------------------------------- Garage Klub
+def garage_from_technoairlines(club: dict, today: dt.date) -> list[dict]:
+    soup = BeautifulSoup(fetch(GARAGE_TA_CLUB), "html.parser")
+    urls = []
+    for a in soup.find_all("a", href=True):
+        u = normalize(urljoin(GARAGE_TA_CLUB, a["href"]))
+        if GARAGE_TA_EVENT.match(u) and u not in urls:
+            urls.append(u)
+    out = []
+    for u in urls:
+        date = GARAGE_TA_EVENT.match(u)[2]
+        if date < today.isoformat():
+            continue
+        ev = {"club": club["name"], "club_id": club["id"], "city": club["city"], "url": u, "date": date,
+              "title": u.rsplit("/", 1)[-1].rsplit("-garage-klub-", 1)[0].replace("-", " ").title(),
+              "names": [], "lineup": ""}
+        try:
+            time.sleep(2)
+            page = BeautifulSoup(fetch(u), "html.parser")
+            h1 = page.find("h1")
+            title = h1.get_text(" ", strip=True) if h1 else meta(page, "og:title")
+            if title:
+                ev["title"] = clean_title(title, club)
+            desc = meta(page, "og:description", "description")
+            m = re.search(r"On the lineup:\s*(.+?)(?:\s+and\s+(\d+)\s+more)?\.(?:\s|$)", desc)
+            if m:
+                ev["names"] = [n.strip() for n in m[1].split(",") if n.strip()]
+                if m[2]:
+                    ev["names"].append(f"+{m[2]} more")
+        except RuntimeError as e:
+            print(f"  ! {e}", file=sys.stderr)
+        out.append(ev)
+    return out
+
+
+def garage_from_ra(club: dict, today: dt.date) -> list[dict]:
+    query = ("query($id: ID!) { venue(id: $id) { events(type: LATEST, limit: 50) "
+             "{ id title date artists { name } } } }")
+    r = requests.post(RA_GRAPHQL, json={"query": query, "variables": {"id": GARAGE_RA_VENUE}}, timeout=30,
+                      headers={**HEADERS, "Content-Type": "application/json",
+                               "Referer": f"https://ra.co/clubs/{GARAGE_RA_VENUE}"})
+    r.raise_for_status()
+    body = r.json()
+    if body.get("errors"):
+        raise RuntimeError(f"RA error: {body['errors'][0].get('message')}")
+    out = []
+    for e in ((body.get("data") or {}).get("venue") or {}).get("events") or []:
+        date = str(e.get("date") or "")[:10]
+        if not date or date < today.isoformat():
+            continue
+        out.append({"club": club["name"], "club_id": club["id"], "city": club["city"],
+                    "url": f"https://ra.co/events/{e['id']}", "date": date,
+                    "title": clean_title(e.get("title") or "Garage Klub", club),
+                    "names": [a["name"] for a in e.get("artists") or [] if a.get("name")], "lineup": ""})
+    return out
+
+
+def garage_events(club: dict, today: dt.date) -> list[dict]:
+    """Garage Klub events from Technoairlines and RA, one per date. Raises only if both sources fail."""
+    by_date: dict[str, dict] = {}
+    errors = []
+    for name, source in (("technoairlines", garage_from_technoairlines), ("RA", garage_from_ra)):
+        try:
+            found = source(club, today)
+            print(f"  Garage via {name}: {len(found)} upcoming")
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+            print(f"  ! Garage via {name} failed: {e}", file=sys.stderr)
+            continue
+        for ev in found:
+            have = by_date.get(ev["date"])
+            if not have:
+                by_date[ev["date"]] = ev
+            elif not have["names"] and ev["names"]:
+                have["names"] = ev["names"]
+    if len(errors) == 2:
+        raise RuntimeError("; ".join(errors))
+    return [by_date[d] for d in sorted(by_date)]
+
+
 def notify(message: str, title: str, click: str | None = None, tags: str = "tada") -> None:
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not topic:
@@ -330,9 +421,13 @@ def main() -> int:
         cid = club["id"]
         h = health["clubs"].setdefault(cid, {"failures": 0})
         try:
-            links = event_links(club)
+            if club.get("custom"):
+                garage = {e["date"]: e for e in garage_events(club, today)}  # keyed by date
+                links = list(garage)
+            else:
+                links = event_links(club)
             if not links:
-                raise RuntimeError("no event links found on the listing page (layout changed?)")
+                raise RuntimeError("no events found (layout changed?)")
         except Exception as e:  # noqa: BLE001
             h["failures"] += 1
             h["last_error"] = str(e)[:300]
@@ -348,7 +443,8 @@ def main() -> int:
         if cid not in seen:
             print(f"{club['name']}: first run, {len(links)} listed (no notification)")
             for u in links:
-                ev = event_details(u, club, today)
+                ev = garage[u] if club.get("custom") else event_details(u, club, today)
+                ev.setdefault("at_venue", True)
                 if ev["at_venue"] and ev["date"] and ev["date"] >= today.isoformat():
                     ev.pop("at_venue", None)
                     print(f"  = {ev['title']} ({ev['date']})")
@@ -356,7 +452,8 @@ def main() -> int:
         else:
             print(f"{club['name']}: {len(links)} listed, {len(fresh)} new")
             for u in fresh:
-                ev = event_details(u, club, today)
+                ev = garage[u] if club.get("custom") else event_details(u, club, today)
+                ev.setdefault("at_venue", True)
                 if not ev["at_venue"] or ev.get("dead"):
                     continue
                 if ev["date"] and ev["date"] < today.isoformat():

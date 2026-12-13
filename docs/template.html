@@ -59,7 +59,7 @@ main.band{padding-top:8px}
 <div id="weeks"></div>
 </div></main>
 
-<footer class="band" style="padding-top:0"><div class="wrap note">Sources: each club's own website (fuse.be, c12space.com). Lineups can change after an event is announced; check the event page before buying.</div></footer>
+<footer class="band" style="padding-top:0"><div class="wrap note">Sources: fuse.be and c12space.com; Garage Klub via technoairlines.com and ra.co, which may miss some Garage nights (full list: garageklub.be). Lineups can change after an event is announced; check the event page before buying.</div></footer>
 
 <!-- DATA: filled in by scrape.py from state/data.json. Each run with new events prepends a week. -->
 <script type="application/json" id="data">
@@ -67,7 +67,7 @@ __DATA__
 </script>
 <script>
 {
-const CLUBS={c12:{name:'C12',city:'Brussels'},fuse:{name:'Fuse',city:'Brussels'}};
+const CLUBS={c12:{name:'C12',city:'Brussels'},fuse:{name:'Fuse',city:'Brussels'},garage:{name:'Garage',city:'Antwerp'}};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const D=JSON.parse(document.getElementById('data').textContent);
 const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
