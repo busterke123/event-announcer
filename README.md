@@ -1,13 +1,13 @@
-# Event Announcer
+# Event Calendar
 
 Every Wednesday evening, a GitHub Action checks Fuse and C12 (Brussels)
-for newly announced events. When it finds any, it adds them to the Event Calendar page and sends one
+for newly announced events. When it finds any, it adds them to the calendar page and announces them with one
 ntfy notification: "New events announced: <link>". When there are none, you get nothing.
 
 ## Setup (about 10 minutes, easiest on a computer)
 
 1. **ntfy**: install the ntfy app and subscribe to a topic with a long, hard-to-guess name,
-   e.g. `event-announcer-k7q2m9x4`. Anyone who knows the name can read it, so treat it like a password.
+   e.g. `event-calendar-k7q2m9x4`. Anyone who knows the name can read it, so treat it like a password.
 2. **GitHub repo**: create a new **public** repository (GitHub Pages is free only for public repos)
    and upload every file from this folder, including the hidden `.github` folder.
 3. **Secret**: in the repo go to Settings → Secrets and variables → Actions → New repository secret.

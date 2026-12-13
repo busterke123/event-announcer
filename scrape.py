@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Event Announcer: weekly check of new events at Fuse and C12 (Brussels).
+"""Event Calendar: weekly check of new events at Fuse and C12 (Brussels).
 
 - Reads each club's listing page and collects the links to individual event pages.
 - Any event link not seen before counts as a newly announced event.
@@ -384,11 +384,11 @@ def main() -> int:
 
     url = page_url()
     if new_events:
-        notify(f"New events announced: {url}".strip(), "Event Announcer", click=url or None)
+        notify(f"New events announced: {url}".strip(), "Event Calendar", click=url or None)
     if alerts and os.environ.get("ALERT_ON_FAILURE", "1") != "0":
         notify(f"Could not read {', '.join(alerts)} for {FAILURE_ALERT_AFTER} weeks in a row. "
                "The site may have changed; the scraper needs a look.",
-               "Event Announcer: check needed", tags="warning")
+               "Event Calendar: check needed", tags="warning")
     return 0
 
 

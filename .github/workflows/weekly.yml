@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 
-concurrency: event-announcer
+concurrency: event-calendar
 
 jobs:
   check:
