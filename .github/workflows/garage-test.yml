@@ -1,0 +1,23 @@
+name: Garage dry run (temporary)
+
+on:
+  push:
+    branches: [garage-test]
+
+permissions:
+  contents: read
+
+jobs:
+  dryrun:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        run: git clone --depth 1 --branch garage-test "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Dry run (no notification, nothing saved to the repo)
+        run: |
+          python scrape.py
+          python -c "import json;d=json.load(open('state/data.json'));[print(e['date'],e['title'],e['lineup'],e['url']) for w in d['weeks'] for e in w['events'] if e['club']=='garage']"
