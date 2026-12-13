@@ -77,12 +77,12 @@ def save(path: Path, data) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def fetch(url: str) -> str:
+def fetch(url: str, tries: int = 3) -> str:
     last = None
-    for attempt in range(3):
+    for attempt in range(tries):
         try:
             r = requests.get(url, headers=HEADERS, timeout=30)
-            if r.status_code == 429 and attempt < 2:  # rate limited: wait and try again
+            if r.status_code == 429 and attempt < tries - 1:  # rate limited: wait and try again
                 time.sleep(30 * (attempt + 1))
                 continue
             r.raise_for_status()
@@ -257,7 +257,7 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
 
 
 # ---------------------------------------------------------------- Garage Klub
-def garage_from_technoairlines(club: dict, today: dt.date) -> list[dict]:
+def garage_from_technoairlines(club: dict, today: dt.date, skip: set[str]) -> list[dict]:
     soup = BeautifulSoup(fetch(GARAGE_TA_CLUB), "html.parser")
     urls = []
     for a in soup.find_all("a", href=True):
@@ -267,14 +267,14 @@ def garage_from_technoairlines(club: dict, today: dt.date) -> list[dict]:
     out = []
     for u in urls:
         date = GARAGE_TA_EVENT.match(u)[2]
-        if date < today.isoformat():
+        if date < today.isoformat() or date in skip:  # skip dates RA already covers
             continue
         ev = {"club": club["name"], "club_id": club["id"], "city": club["city"], "url": u, "date": date,
               "title": u.rsplit("/", 1)[-1].rsplit("-garage-klub-", 1)[0].replace("-", " ").title(),
               "names": [], "lineup": ""}
         try:
-            time.sleep(2)
-            page = BeautifulSoup(fetch(u), "html.parser")
+            time.sleep(5)
+            page = BeautifulSoup(fetch(u, tries=1), "html.parser")  # often rate-limited; slug title is the fallback
             h1 = page.find("h1")
             title = h1.get_text(" ", strip=True) if h1 else meta(page, "og:title")
             if title:
@@ -291,7 +291,7 @@ def garage_from_technoairlines(club: dict, today: dt.date) -> list[dict]:
     return out
 
 
-def garage_from_ra(club: dict, today: dt.date) -> list[dict]:
+def garage_from_ra(club: dict, today: dt.date, skip: set[str]) -> list[dict]:
     query = ("query($id: ID!) { venue(id: $id) { events(type: LATEST, limit: 50) "
              "{ id title date artists { name } } } }")
     r = requests.post(RA_GRAPHQL, json={"query": query, "variables": {"id": GARAGE_RA_VENUE}}, timeout=30,
@@ -314,12 +314,13 @@ def garage_from_ra(club: dict, today: dt.date) -> list[dict]:
 
 
 def garage_events(club: dict, today: dt.date) -> list[dict]:
-    """Garage Klub events from Technoairlines and RA, one per date. Raises only if both sources fail."""
+    """Garage Klub events from RA (first: clean titles and lineups) and Technoairlines (dates RA lacks),
+    one per date. Raises only if both sources fail."""
     by_date: dict[str, dict] = {}
     errors = []
-    for name, source in (("technoairlines", garage_from_technoairlines), ("RA", garage_from_ra)):
+    for name, source in (("RA", garage_from_ra), ("technoairlines", garage_from_technoairlines)):
         try:
-            found = source(club, today)
+            found = source(club, today, set(by_date))
             print(f"  Garage via {name}: {len(found)} upcoming")
         except Exception as e:  # noqa: BLE001
             errors.append(f"{name}: {e}")
