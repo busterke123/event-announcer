@@ -5,8 +5,9 @@
 - Garage Klub blocks GitHub's servers, so its events come from technoairlines.com and
   Resident Advisor's data feed instead, merged by date (neither source is complete on its own).
 - Any event link not seen before counts as a newly announced event.
-- New events are added to docs/index.html (served by GitHub Pages) and one ntfy
-  notification is sent. No new events -> no notification.
+- New events are added to state/data.json, docs/index.html (served by GitHub Pages) is
+  rebuilt from template.html, and one ntfy notification is sent. No new events -> no notification.
+- An event page that cannot be loaded is retried next run instead of being marked as seen.
 - The first time a club is checked, its current events are stored silently (baseline).
 """
 from __future__ import annotations
@@ -27,10 +28,11 @@ from bs4 import BeautifulSoup
 ROOT = Path(__file__).resolve().parent
 SEEN_FILE = ROOT / "state" / "seen.json"
 DATA_FILE = ROOT / "state" / "data.json"  # same format as the original Claude artifact
-TEMPLATE_FILE = ROOT / "docs" / "template.html"
+TEMPLATE_FILE = ROOT / "template.html"
 HEALTH_FILE = ROOT / "state" / "health.json"
 PAGE_FILE = ROOT / "docs" / "index.html"
 
+# The page gets its club list (filter buttons, names, sources) from here.
 CLUBS = [
     {
         "id": "fuse", "name": "Fuse", "city": "Brussels",
@@ -45,6 +47,7 @@ CLUBS = [
     {
         # garageklub.be refuses GitHub's servers; see garage_events() for the sources used.
         "id": "garage", "name": "Garage", "city": "Antwerp", "custom": True,
+        "site": "Garage Klub via ra.co and technoairlines.com, which may miss some nights (full list: garageklub.be)",
     },
 ]
 GARAGE_TA_CLUB = "https://www.technoairlines.com/club/garage-klub-antwerp/"
@@ -58,10 +61,24 @@ HEADERS = {
                   "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept-Language": "en,nl;q=0.8,fr;q=0.6",
 }
-MONTHS = {m: i for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
-MONTHS.update({"mei": 5, "mrt": 3, "okt": 10, "fév": 2, "fev": 2, "avr": 4, "mai": 5,
-               "juin": 6, "juil": 7, "aoû": 8, "aou": 8, "déc": 12})
+UNDATED_DAYS = 60  # how long an event without a date stays on the page
+# Month names and abbreviations in English, Dutch and French.
+MONTHS = {
+    1: "jan january januari janv janvier",
+    2: "feb february februari fév fev févr fevr février fevrier",
+    3: "mar march mrt maart mars",
+    4: "apr april avr avril",
+    5: "may mei mai",
+    6: "jun june juni juin",
+    7: "jul july juli juil juillet",
+    8: "aug august augustus aoû aou août aout",
+    9: "sep sept september septembre",
+    10: "oct october okt oktober octobre",
+    11: "nov november novembre",
+    12: "dec december déc décembre decembre",
+}
+MONTH_NUM = {w: n for n, words in MONTHS.items() for w in words.split()}
+MONTH_RX = "(" + "|".join(sorted(MONTH_NUM, key=len, reverse=True)) + r")\.?(?![a-zàâçéèêëîïôûùüÿ])"
 
 
 # ---------------------------------------------------------------- helpers
@@ -157,24 +174,17 @@ def find_date(soup: BeautifulSoup, text: str, today: dt.date) -> dt.date | None:
             return dt.date(int(m[3]), int(m[2]), int(m[1]))
         except ValueError:
             pass
-    # 3) "12 Feb (2027)" or "Feb 12 (2027)"
-    mon = (r"(jan(?:uary)?|feb(?:ruary)?|fév(?:rier)?|fev|mar(?:ch)?|mrt|maart|apr(?:il)?|avr(?:il)?|may|mei|mai"
-           r"|june?|juin|july?|juil(?:let)?|aug(?:ustus|ust)?|aoû(?:t)?|aou|sept?(?:ember)?|oct(?:ober)?|okt(?:ober)?"
-           r"|nov(?:ember)?|dec(?:ember)?|déc(?:embre)?)\.?(?![a-zé])")
-    day = r"(\d{1,2})(?:st|nd|rd|th|er)?(?![0-9a-z])"
-    for rx, order in ((rf"\b{day}\s+{mon}(?:\s+(20\d\d))?", "dm"),
-                      (rf"\b{mon}\s+{day}(?:[^0-9]{{0,12}}?(20\d\d))?", "md")):
+    # 3) "12 Feb (2027)" or "Feb 12 (2027)", English, Dutch or French month names
+    day_rx = r"(\d{1,2})(?:st|nd|rd|th|er|e)?(?![0-9a-z])"
+    for rx, order in ((rf"\b{day_rx}\s+{MONTH_RX}(?:\s+(20\d\d))?", "dm"),
+                      (rf"\b{MONTH_RX}\s+{day_rx}(?:[^0-9]{{0,12}}?(20\d\d))?", "md")):
         m = re.search(rx, text, re.I)
         if m:
-            day, month = (m[1], m[2]) if order == "dm" else (m[2], m[1])
-            ml = month.lower()
-            month_n = {"maart": 3, "juin": 6, "juil": 7}.get(ml[:5]) or {"juin": 6, "juil": 7}.get(ml[:4]) \
-                or MONTHS.get(ml[:3])
-            if not month_n:
-                continue
-            year = m[3]
+            day_s, month_s = (m[1], m[2]) if order == "dm" else (m[2], m[1])
+            month_n = MONTH_NUM[month_s.lower()]
             try:
-                return dt.date(int(year), month_n, int(day)) if year else guess_year(month_n, int(day), today)
+                return dt.date(int(m[3]), month_n, int(day_s)) if m[3] \
+                    else guess_year(month_n, int(day_s), today)
             except ValueError:
                 continue
     return None
@@ -212,12 +222,13 @@ def lineup_from_title(title: str) -> list[str]:
     m = re.search(r"\bw/\s*(.+)$", title, re.I) or re.search(r"\bpresents:?\s*(.+)$", title, re.I)
     if not m:
         return []
-    parts = [p.strip(" .") for p in re.split(r",|\s+&\s+|\s+and\s+", m[1]) if p.strip(" .")]
+    parts = [p.strip(" .") for p in re.split(r",|\s+&\s+", m[1]) if p.strip(" .")]
     return [p for p in parts if len(p) <= 40 and not re.search(r"\bmore\b", p, re.I)]
 
 
-def clean_title(title: str, club: dict) -> str:
-    title = re.sub(r"\s+at Garage Klub, Antwerp.*$", "", title, flags=re.I)  # RA titles
+def clean_title(title: str) -> str:
+    """Drop a trailing venue or site name: 'Event | Fuse' -> 'Event'."""
+    title = re.sub(r"\s+at Garage( Klub)?(, Antwerp.*)?$", "", title, flags=re.I)  # RA / Technoairlines titles
     title = re.sub(r"\s*[|–—⟋-]\s*(fuse|c12[^|]*|garage[^|]*|ra|techno ?airlines)\s*$", "", title, flags=re.I)
     return title.strip()
 
@@ -225,12 +236,12 @@ def clean_title(title: str, club: dict) -> str:
 def event_details(url: str, club: dict, today: dt.date) -> dict:
     slug_title = url.rsplit("/", 1)[-1].replace("-", " ").title()
     info = {"club": club["name"], "club_id": club["id"], "city": club["city"], "url": url,
-            "title": slug_title, "date": None, "lineup": "", "at_venue": True}
+            "title": slug_title, "date": None, "lineup": ""}
     try:
         soup = BeautifulSoup(fetch(url), "html.parser")
     except RuntimeError as e:
         print(f"  ! {e}", file=sys.stderr)
-        info["dead"] = "404" in str(e)
+        info["error"] = "dead" if "404" in str(e) else "retry"
         return info
     h1 = soup.find("h1")
     title = meta(soup, "og:title") or (h1.get_text(" ", strip=True) if h1 else "") \
@@ -238,19 +249,13 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
     if title.endswith(("…", "...")) and h1 and len(h1.get_text(strip=True)) > len(title) - 3:
         title = h1.get_text(" ", strip=True)
     if title:
-        info["title"] = clean_title(title, club)
+        info["title"] = clean_title(title)
     info["lineup"] = meta(soup, "og:description", "description")
     info["names"] = lineup_from_heading(soup)
     for t in soup(["script", "style", "noscript"]):
         if t.get("type") != "application/ld+json":
             t.decompose()
     text = soup.get_text(" ", strip=True)
-    if club.get("must_contain") and club["must_contain"].lower() not in text.lower():
-        info["at_venue"] = False
-    m = re.search(r"(\d{4})-(\d{2})-(\d{2})$", url)  # date in the URL (Techno Airlines)
-    if m:
-        info["date"] = f"{m[1]}-{m[2]}-{m[3]}"
-        return info
     d = find_date(soup, (info["title"] + " " + text)[:20000], today)
     info["date"] = d.isoformat() if d else None
     return info
@@ -270,7 +275,7 @@ def garage_from_technoairlines(club: dict, today: dt.date, skip: set[str]) -> li
         if date < today.isoformat() or date in skip:  # skip dates RA already covers
             continue
         ev = {"club": club["name"], "club_id": club["id"], "city": club["city"], "url": u, "date": date,
-              "title": u.rsplit("/", 1)[-1].rsplit("-garage-klub-", 1)[0].replace("-", " ").title(),
+              "title": clean_title(u.rsplit("/", 1)[-1].rsplit("-garage-klub-", 1)[0].replace("-", " ").title()),
               "names": [], "lineup": ""}
         try:
             time.sleep(5)
@@ -278,7 +283,7 @@ def garage_from_technoairlines(club: dict, today: dt.date, skip: set[str]) -> li
             h1 = page.find("h1")
             title = h1.get_text(" ", strip=True) if h1 else meta(page, "og:title")
             if title:
-                ev["title"] = clean_title(title, club)
+                ev["title"] = clean_title(title)
             desc = meta(page, "og:description", "description")
             m = re.search(r"On the lineup:\s*(.+?)(?:\s+and\s+(\d+)\s+more)?\.(?:\s|$)", desc)
             if m:
@@ -308,7 +313,7 @@ def garage_from_ra(club: dict, today: dt.date, skip: set[str]) -> list[dict]:
             continue
         out.append({"club": club["name"], "club_id": club["id"], "city": club["city"],
                     "url": f"https://ra.co/events/{e['id']}", "date": date,
-                    "title": clean_title(e.get("title") or "Garage Klub", club),
+                    "title": clean_title(e.get("title") or "Garage Klub"),
                     "names": [a["name"] for a in e.get("artists") or [] if a.get("name")], "lineup": ""})
     return out
 
@@ -337,17 +342,23 @@ def garage_events(club: dict, today: dt.date) -> list[dict]:
     return [by_date[d] for d in sorted(by_date)]
 
 
-def notify(message: str, title: str, click: str | None = None, tags: str = "tada") -> None:
+def notify(message: str, title: str, click: str | None = None, tags: str = "tada") -> bool:
+    """Send an ntfy message. Returns False (and logs) on failure instead of raising."""
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     if not topic:
         print(f"[no NTFY_TOPIC set] would notify: {title}: {message}")
-        return
+        return True
     server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
     headers = {"Title": title, "Tags": tags}
     if click:
         headers["Click"] = click
-    r = requests.post(f"{server}/{topic}", data=message.encode("utf-8"), headers=headers, timeout=30)
-    r.raise_for_status()
+    try:
+        r = requests.post(f"{server}/{topic}", data=message.encode("utf-8"), headers=headers, timeout=30)
+        r.raise_for_status()
+    except requests.RequestException as e:
+        print(f"notification failed: {e}", file=sys.stderr)
+        return False
+    return True
 
 
 def page_url() -> str:
@@ -376,7 +387,7 @@ def add_week(data: dict, events: list[dict], today: dt.date, baseline: bool = Fa
     used = {e["id"] for w in data["weeks"] for e in w["events"]}
     out = []
     for ev in events:
-        base = f"{ev['club_id']}-{ev['date'] or today.isoformat()}"
+        base = f"{ev['club_id']}-{ev['date'] or 'undated-' + today.isoformat()}"
         eid, n = base, 2
         while eid in used:
             eid, n = f"{base}-{n}", n + 1
@@ -388,8 +399,8 @@ def add_week(data: dict, events: list[dict], today: dt.date, baseline: bool = Fa
                 note = ""
         item = {"id": eid, "club": ev["club_id"], "date": ev["date"], "title": ev["title"],
                 "lineup": lineup, "url": ev["url"]}
-        if not item["date"]:  # keep it visible on the page even without a date
-            item["date"] = today.isoformat()
+        if not item["date"]:  # shown under "Date not announced" for UNDATED_DAYS days
+            item["added"] = today.isoformat()
             note = (note + " " if note else "") + "Date not found; check the event page."
         if note:
             item["kind"] = note
@@ -400,9 +411,34 @@ def add_week(data: dict, events: list[dict], today: dt.date, baseline: bool = Fa
     data["weeks"].insert(0, week)
 
 
+def title_words(title: str) -> set[str]:
+    words = set(re.findall(r"[^\W_]+", title.lower()))
+    return words - {"presents", "w", "x", "fuse", "c12", "and", "the", "with", "feat", "ft"}
+
+
+def find_existing(data: dict, ev: dict) -> dict | None:
+    """An event already on the page that is the same night under a new URL (renamed page)."""
+    if not ev["date"]:
+        return None
+    new_words = title_words(ev["title"])
+    for w in data["weeks"]:
+        for item in w["events"]:
+            if item["club"] != ev["club_id"] or item["date"] != ev["date"]:
+                continue
+            old_words = title_words(item["title"])
+            overlap = len(new_words & old_words) / max(1, min(len(new_words), len(old_words)))
+            if overlap >= 0.5:
+                return item
+    return None
+
+
 def render_page(data: dict) -> str:
     template = TEMPLATE_FILE.read_text(encoding="utf-8")
-    blob = json.dumps(data, ensure_ascii=False, indent=1).replace("</", "<\\/")
+    clubs = {c["id"]: {"name": c["name"], "city": c["city"],
+                       "site": c.get("site") or urlsplit(c["list"]).netloc.removeprefix("www.")}
+             for c in CLUBS}
+    page = {**data, "clubs": clubs, "undated_days": UNDATED_DAYS}
+    blob = json.dumps(page, ensure_ascii=False, indent=1).replace("</", "<\\/")
     return template.replace("__DATA__", blob)
 
 
@@ -441,29 +477,36 @@ def main() -> int:
         h.pop("last_error", None)
         known = set(seen.get(cid, []))
         fresh = [u for u in links if u not in known]
+        retry: set[str] = set()  # event pages that failed to load: not marked seen, tried again next run
         if cid not in seen:
             print(f"{club['name']}: first run, {len(links)} listed (no notification)")
             for u in links:
                 ev = garage[u] if club.get("custom") else event_details(u, club, today)
-                ev.setdefault("at_venue", True)
-                if ev["at_venue"] and ev["date"] and ev["date"] >= today.isoformat():
-                    ev.pop("at_venue", None)
+                if ev.get("error") == "retry":
+                    retry.add(u)
+                elif not ev.get("error") and ev["date"] and ev["date"] >= today.isoformat():
                     print(f"  = {ev['title']} ({ev['date']})")
                     baseline_events.append(ev)
         else:
             print(f"{club['name']}: {len(links)} listed, {len(fresh)} new")
             for u in fresh:
                 ev = garage[u] if club.get("custom") else event_details(u, club, today)
-                ev.setdefault("at_venue", True)
-                if not ev["at_venue"] or ev.get("dead"):
+                if ev.get("error"):
+                    if ev["error"] == "retry":
+                        retry.add(u)
                     continue
                 if ev["date"] and ev["date"] < today.isoformat():
                     print(f"  - skipped (in the past): {ev['title']}")
                     continue
+                old = find_existing(data, ev)
+                if old:
+                    why = "already listed" if old["url"] == ev["url"] else "renamed page, updated"
+                    print(f"  ~ {why}: {old['title']} -> {ev['title']}")
+                    old.update(title=ev["title"], url=ev["url"])
+                    continue
                 print(f"  + {ev['title']} ({ev['date']}) lineup: {ev.get('names') or ev.get('lineup') or '-'}")
-                ev.pop("at_venue", None)
                 new_events.append(ev)
-        seen[cid] = sorted(known | set(links))
+        seen[cid] = sorted((known | set(links)) - retry)
 
     if baseline_events:
         baseline_events.sort(key=lambda e: (e["date"] or "9999", e["club"]))
@@ -480,14 +523,17 @@ def main() -> int:
     PAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
     PAGE_FILE.write_text(render_page(data), encoding="utf-8")
 
+    # State is saved first: a failed notification still keeps the page up to date.
+    # The run then exits 1 so it shows as failed in the Actions tab (GitHub emails you).
+    ok = True
     url = page_url()
     if new_events:
-        notify(f"New events announced: {url}".strip(), "Event Calendar", click=url or None)
+        ok &= notify(f"New events announced: {url}".strip(), "Event Calendar", click=url or None)
     if alerts and os.environ.get("ALERT_ON_FAILURE", "1") != "0":
-        notify(f"Could not read {', '.join(alerts)} for {FAILURE_ALERT_AFTER} weeks in a row. "
-               "The site may have changed; the scraper needs a look.",
-               "Event Calendar: check needed", tags="warning")
-    return 0
+        ok &= notify(f"Could not read {', '.join(alerts)} for {FAILURE_ALERT_AFTER} weeks in a row. "
+                     "The site may have changed; the scraper needs a look.",
+                     "Event Calendar: check needed", tags="warning")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -26,10 +26,18 @@ ntfy notification: "New events announced: <link>". When there are none, you get 
 - **If a site changes its layout**, the scraper can stop finding events. After 3 failed weeks in a row
   for the same club you get a "check needed" notification. To turn that off, add
   `ALERT_ON_FAILURE: "0"` under `env:` in `.github/workflows/weekly.yml`.
-- **The page** uses docs/template.html (same design as the original Claude artifact); its events live in state/data.json.
+- **The page** is built from `template.html` (same design as the original Claude artifact) and written to
+  `docs/index.html`; its events live in `state/data.json`. Edit the template, not `docs/index.html`.
+- **Events without a date** show under "Date not announced" for 60 days (`UNDATED_DAYS` in `scrape.py`).
+  An event page that fails to load is not marked as seen and is tried again the next week.
+- **Renamed event pages** (same club, same date, similar title) update the existing entry instead of
+  showing up as a new event.
+- **If the notification fails**, the page and state are still saved, and the run shows as failed in the
+  Actions tab.
 - **Lineups** come from each event page's description. Some clubs put the full lineup there,
   some only a short blurb, so the page always links to the event.
 - **Inactive repos**: GitHub pauses scheduled workflows in repos with no activity for 60 days. Each run
   commits a small state update, which keeps it active.
 - **Adding a club**: add an entry to `CLUBS` in `scrape.py` with its listing URL and a regex for its
-  event-page links.
+  event-page links. The page takes its filter buttons and source list from there.
+- **Dependencies** are pinned to exact versions in `requirements.txt`; update them deliberately.

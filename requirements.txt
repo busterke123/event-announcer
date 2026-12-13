@@ -1,2 +1,9 @@
-requests>=2.31
-beautifulsoup4>=4.12
+# Exact versions so a new release can't break the weekly run. Update deliberately.
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.22
+requests==2.34.2
+soupsieve==4.1.5
+typing_extensions==4.16.0
+urllib3==2.8.0

@@ -59,7 +59,7 @@ main.band{padding-top:8px}
 <div id="weeks"></div>
 </div></main>
 
-<footer class="band" style="padding-top:0"><div class="wrap note">Sources: each club's own website (fuse.be, c12space.com). Lineups can change after an event is announced; check the event page before buying.</div></footer>
+<footer class="band" style="padding-top:0"><div class="wrap note">Sources: <span id="sources"></span>. Lineups can change after an event is announced; check the event page before buying.</div></footer>
 
 <!-- DATA: filled in by scrape.py from state/data.json. Each run with new events prepends a week. -->
 <script type="application/json" id="data">
@@ -192,35 +192,59 @@ main.band{padding-top:8px}
    ],
    "baseline": true
   }
- ]
+ ],
+ "clubs": {
+  "fuse": {
+   "name": "Fuse",
+   "city": "Brussels",
+   "site": "fuse.be"
+  },
+  "c12": {
+   "name": "C12",
+   "city": "Brussels",
+   "site": "c12space.com"
+  },
+  "garage": {
+   "name": "Garage",
+   "city": "Antwerp",
+   "site": "Garage Klub via ra.co and technoairlines.com, which may miss some nights (full list: garageklub.be)"
+  }
+ },
+ "undated_days": 60
 }
 </script>
 <script>
 {
-const CLUBS={c12:{name:'C12',city:'Brussels'},fuse:{name:'Fuse',city:'Brussels'}};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const D=JSON.parse(document.getElementById('data').textContent);
+const CLUBS=D.clubs||{};
+document.getElementById('sources').textContent=Object.values(CLUBS).map(c=>c.site).join('; ');
 const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
 const fmt=(s,o)=>pd(s).toLocaleDateString('en-GB',o);
 let f='all';try{f=localStorage.getItem('pa-filter')||'all'}catch(e){}
 if(f!=='all'&&!CLUBS[f])f='all';
-const t=new Date(),today=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
-const latest=D.weeks[0];
-const recent=latest&&!latest.baseline?[latest]:[];
-const newIds=new Set(recent.flatMap(w=>w.events.map(e=>e.id)));
-const ALL=D.weeks.flatMap(w=>w.events).filter(e=>e.date&&e.date>=today).sort((a,b)=>a.date.localeCompare(b.date));
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const t=new Date(),today=iso(t),undatedFrom=iso(new Date(t.getFullYear(),t.getMonth(),t.getDate()-(D.undated_days||60)));
+// "New" = events found by the latest check only; a check that finds nothing leaves "New" empty.
+const newIds=new Set(D.weeks.filter(w=>!w.baseline&&w.date===D.updated).flatMap(w=>w.events.map(e=>e.id)));
+const events=D.weeks.flatMap(w=>w.events);
+const ALL=events.filter(e=>e.date&&e.date>=today).sort((a,b)=>a.date.localeCompare(b.date));
+const UNDATED=events.filter(e=>!e.date&&(e.added||'')>=undatedFrom);
 const fl=document.getElementById('filters');
 function drawFilters(){fl.innerHTML=[['all','All clubs'],...Object.entries(CLUBS).map(([k,c])=>[k,c.name])].map(([k,l])=>`<button data-k="${k}" aria-pressed="${f===k}">${esc(l)}</button>`).join('')}
 function ev(e){const c=CLUBS[e.club]||{name:e.club};
   const lu=e.lineup&&e.lineup.length?`<div class="lu">${e.lineup.map(a=>`<span>${esc(a)}</span>`).join('')}</div>`:`<div class="lu"><em>${esc(e.kind||'Lineup not announced yet')}</em></div>`;
-  return `<article class="ev"><div class="date">${esc(fmt(e.date,{day:'numeric'}))}<small>${esc(fmt(e.date,{weekday:'short',month:'short'}))}</small><span class="club">${esc(c.name)}</span></div><div><h3>${esc(e.title)}</h3>${lu}<a class="go" href="${esc(e.url)}">Event page and tickets →</a></div></article>`}
+  const day=e.date?`${esc(fmt(e.date,{day:'numeric'}))}<small>${esc(fmt(e.date,{weekday:'short',month:'short'}))}</small>`:'TBA';
+  return `<article class="ev"><div class="date">${day}<span class="club">${esc(c.name)}</span></div><div><h3>${esc(e.title)}</h3>${lu}<a class="go" href="${esc(e.url)}">Event page and tickets →</a></div></article>`}
 function draw(){
-  const list=ALL.filter(e=>f==='all'||e.club===f);
-  const nw=list.filter(e=>newIds.has(e.id)),old=list.filter(e=>!newIds.has(e.id));
+  const mine=e=>f==='all'||e.club===f;
+  const list=ALL.filter(mine),undated=UNDATED.filter(mine);
+  const nw=[...list,...undated].filter(e=>newIds.has(e.id)),old=list.filter(e=>!newIds.has(e.id)),tba=undated.filter(e=>!newIds.has(e.id));
   const at=f!=='all'?' at '+esc(CLUBS[f].name):'';
   document.getElementById('lastsearch').textContent=D.updated?'Last check: '+fmt(D.updated,{day:'numeric',month:'short'}):'';
   document.getElementById('newlist').innerHTML=nw.length?nw.map(ev).join(''):`<p class="empty">Nothing new announced${at} since the last search.</p>`;
-  document.getElementById('weeks').innerHTML=`<section class="week"><div class="wk"><h2>Already announced</h2></div>${old.length?old.map(ev).join(''):`<p class="empty">No other upcoming events${at}.</p>`}</section>`}
+  document.getElementById('weeks').innerHTML=`<section class="week"><div class="wk"><h2>Already announced</h2></div>${old.length?old.map(ev).join(''):`<p class="empty">No other upcoming events${at}.</p>`}</section>`+
+    (tba.length?`<section class="week"><div class="wk"><h2>Date not announced</h2></div>${tba.map(ev).join('')}</section>`:'')}
 fl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;f=b.dataset.k;try{localStorage.setItem('pa-filter',f)}catch(x){}drawFilters();draw()});
 drawFilters();draw();
 }
