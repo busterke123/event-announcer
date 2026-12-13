@@ -1,0 +1,21 @@
+name: Garage source test (temporary)
+
+on:
+  push:
+    branches: [garage-probe]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        run: git clone --depth 1 --branch garage-probe "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python probe_garage.py
