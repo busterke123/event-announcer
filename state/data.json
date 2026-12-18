@@ -1,6 +1,63 @@
 {
-  "updated": "2026-12-16",
+  "updated": "2026-12-18",
   "weeks": [
+    {
+      "date": "2026-12-18",
+      "title": "Week of 18 December 2026",
+      "events": [
+        {
+          "id": "garage-2026-12-19",
+          "club": "garage",
+          "date": "2026-12-19",
+          "title": "ADAM BEYER & KEVIN DE VRIES",
+          "lineup": [
+            "Adam Beyer",
+            "Kevin de Vries",
+            "Joyhauser",
+            "Laura Hoogland",
+            "Notoir"
+          ],
+          "url": "https://garageklub.be/line-up/adam-beyer-kevin-de-vries-at-garage/"
+        },
+        {
+          "id": "garage-2027-02-12",
+          "club": "garage",
+          "date": "2027-02-12",
+          "title": "WINSON, KLOFAMA & CLARA CUVÉ",
+          "lineup": [
+            "WINSON",
+            "KLOFAMA",
+            "CLARA CUVÉ"
+          ],
+          "url": "https://garageklub.be/line-up/winson-klofama-clara-cuve-at-garage/"
+        },
+        {
+          "id": "garage-2027-02-20",
+          "club": "garage",
+          "date": "2027-02-20",
+          "title": "NOTION & MPH",
+          "lineup": [
+            "NOTION",
+            "MPH"
+          ],
+          "url": "https://garageklub.be/line-up/notion-mph-at-garage/"
+        },
+        {
+          "id": "garage-2027-03-20",
+          "club": "garage",
+          "date": "2027-03-20",
+          "title": "CLOUDY",
+          "lineup": [
+            "Cloudy",
+            "Alycia Bezgo",
+            "Billy b2b Bisoux",
+            "Cara Elizabeth",
+            "Jipsey"
+          ],
+          "url": "https://garageklub.be/line-up/cloudy-at-garage/"
+        }
+      ]
+    },
     {
       "date": "2026-12-16",
       "title": "Week of 16 December 2026",
