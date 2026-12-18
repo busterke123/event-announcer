@@ -101,5 +101,25 @@ fl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
 drawFilters();draw();
 }
 </script>
+<script>
+// Home-screen bookmarks (iPhone) keep showing an old copy of this page. On open and whenever the page
+// comes back to the front, fetch the latest version past the cache and reload if the events changed.
+(()=>{
+  const mine=document.getElementById('data').textContent.trim();
+  let busy=false;
+  async function check(){
+    if(busy||document.visibilityState!=='visible')return;busy=true;
+    try{
+      const r=await fetch(location.pathname+'?t='+Date.now(),{cache:'no-store'});
+      if(!r.ok)return;
+      const m=(await r.text()).match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/);
+      if(m&&m[1].trim()!==mine)location.replace(location.pathname+'?v='+Date.now());
+    }catch(e){}finally{busy=false}
+  }
+  document.addEventListener('visibilitychange',check);
+  addEventListener('pageshow',check);
+  check();
+})();
+</script>
 </body>
 </html>
