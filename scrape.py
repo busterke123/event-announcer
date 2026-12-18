@@ -2,8 +2,8 @@
 """Event Calendar: weekly check of new events at Fuse and C12 (Brussels) and Garage Klub (Antwerp).
 
 - Reads each club's listing page and collects the links to individual event pages.
-- Garage Klub blocks GitHub's servers, so its events come from technoairlines.com and
-  Resident Advisor's data feed instead, merged by date (neither source is complete on its own).
+- Garage Klub blocks GitHub's servers, so a weekly Claude scheduled task reads garageklub.be and saves
+  its events to state/garage.json; Resident Advisor's data feed is a backup. Merged by date.
 - Any event link not seen before counts as a newly announced event.
 - New events are added to state/data.json, docs/index.html (served by GitHub Pages) is
   rebuilt from template.html, and one ntfy notification is sent. No new events -> no notification.
@@ -47,11 +47,11 @@ CLUBS = [
     {
         # garageklub.be refuses GitHub's servers; see garage_events() for the sources used.
         "id": "garage", "name": "Garage", "city": "Antwerp", "custom": True,
-        "site": "Garage Klub via ra.co and technoairlines.com, which may miss some nights (full list: garageklub.be)",
+        "site": "garageklub.be (read weekly by a Claude task) and ra.co",
     },
 ]
-GARAGE_TA_CLUB = "https://www.technoairlines.com/club/garage-klub-antwerp/"
-GARAGE_TA_EVENT = re.compile(r"^https://(www\.)?technoairlines\.com/event/[^/?#]+-garage-klub-(\d{4}-\d{2}-\d{2})$")
+GARAGE_FILE = ROOT / "state" / "garage.json"  # written weekly by a Claude scheduled task
+GARAGE_MAX_AGE_DAYS = 10
 GARAGE_RA_VENUE = "236311"
 RA_GRAPHQL = "https://ra.co/graphql"
 
@@ -262,37 +262,24 @@ def event_details(url: str, club: dict, today: dt.date) -> dict:
 
 
 # ---------------------------------------------------------------- Garage Klub
-def garage_from_technoairlines(club: dict, today: dt.date, skip: set[str]) -> list[dict]:
-    soup = BeautifulSoup(fetch(GARAGE_TA_CLUB), "html.parser")
-    urls = []
-    for a in soup.find_all("a", href=True):
-        u = normalize(urljoin(GARAGE_TA_CLUB, a["href"]))
-        if GARAGE_TA_EVENT.match(u) and u not in urls:
-            urls.append(u)
+def garage_from_file(club: dict, today: dt.date, skip: set[str]) -> list[dict]:
+    """Garage's own event list, saved to state/garage.json by a weekly Claude scheduled task
+    (garageklub.be blocks GitHub's servers, so this run cannot read it itself)."""
+    data = load(GARAGE_FILE, None)
+    if not data:
+        raise RuntimeError("state/garage.json missing")
+    updated = dt.date.fromisoformat(data.get("updated", "1970-01-01"))
+    if (today - updated).days > GARAGE_MAX_AGE_DAYS:
+        raise RuntimeError(f"state/garage.json is stale (last updated {updated})")
     out = []
-    for u in urls:
-        date = GARAGE_TA_EVENT.match(u)[2]
-        if date < today.isoformat() or date in skip:  # skip dates RA already covers
+    for e in data.get("events") or []:
+        date = str(e.get("date") or "")[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or date < today.isoformat() or date in skip:
             continue
-        ev = {"club": club["name"], "club_id": club["id"], "city": club["city"], "url": u, "date": date,
-              "title": clean_title(u.rsplit("/", 1)[-1].rsplit("-garage-klub-", 1)[0].replace("-", " ").title()),
-              "names": [], "lineup": ""}
-        try:
-            time.sleep(5)
-            page = BeautifulSoup(fetch(u, tries=1), "html.parser")  # often rate-limited; slug title is the fallback
-            h1 = page.find("h1")
-            title = h1.get_text(" ", strip=True) if h1 else meta(page, "og:title")
-            if title:
-                ev["title"] = clean_title(title)
-            desc = meta(page, "og:description", "description")
-            m = re.search(r"On the lineup:\s*(.+?)(?:\s+and\s+(\d+)\s+more)?\.(?:\s|$)", desc)
-            if m:
-                ev["names"] = [n.strip() for n in m[1].split(",") if n.strip()]
-                if m[2]:
-                    ev["names"].append(f"+{m[2]} more")
-        except RuntimeError as e:
-            print(f"  ! {e}", file=sys.stderr)
-        out.append(ev)
+        out.append({"club": club["name"], "club_id": club["id"], "city": club["city"],
+                    "url": e.get("url") or "https://garageklub.be/event-list/", "date": date,
+                    "title": clean_title(e.get("title") or "Garage Klub"),
+                    "names": [str(n) for n in e.get("lineup") or [] if str(n).strip()], "lineup": ""})
     return out
 
 
@@ -319,11 +306,11 @@ def garage_from_ra(club: dict, today: dt.date, skip: set[str]) -> list[dict]:
 
 
 def garage_events(club: dict, today: dt.date) -> list[dict]:
-    """Garage Klub events from RA (first: clean titles and lineups) and Technoairlines (dates RA lacks),
-    one per date. Raises only if both sources fail."""
+    """Garage Klub events from Garage's own list (state/garage.json) and RA (dates the list lacks, and
+    lineups where the list has none), one per date. Raises only if both sources fail."""
     by_date: dict[str, dict] = {}
     errors = []
-    for name, source in (("RA", garage_from_ra), ("technoairlines", garage_from_technoairlines)):
+    for name, source in (("garageklub.be (state/garage.json)", garage_from_file), ("RA", garage_from_ra)):
         try:
             found = source(club, today, set(by_date))
             print(f"  Garage via {name}: {len(found)} upcoming")

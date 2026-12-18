@@ -1,8 +1,9 @@
 # Event Calendar
 
 Every Wednesday evening, a GitHub Action checks Fuse and C12 (Brussels)
-for newly announced events, plus Garage Klub (Antwerp) via technoairlines.com and ra.co,
-because garageklub.be blocks GitHub's servers. When it finds any, it adds them to the calendar page and announces them with one
+and Garage Klub (Antwerp) for newly announced events. garageklub.be blocks GitHub's servers, so a weekly
+Claude scheduled task (Wednesdays, shortly before this run) reads it and saves the events to
+`state/garage.json`; Resident Advisor is a backup. When it finds any, it adds them to the calendar page and announces them with one
 ntfy notification: "New events announced: <link>". When there are none, you get nothing.
 
 ## Setup (about 10 minutes, easiest on a computer)
